@@ -1,7 +1,5 @@
 name: ITTechGenie Training Batch MS CI/CD Pipeline
 
-
-
 on:
   push:
     branches:
@@ -9,8 +7,6 @@ on:
   pull_request:
     branches:
       - main
-
-
 
 permissions:
   contents: read
