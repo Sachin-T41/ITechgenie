@@ -1616,4 +1616,4 @@
     bindEvents();
     renderAll();
   });
-})(); 
+})();
