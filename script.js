@@ -1,5 +1,5 @@
 /* ==========================================================================
-   IT TechGenie - Training Batch Management System
+   ITTechGenie  Trainee Batch Management System
    Client-Side State, Validation, Attendance & LocalStorage Persistence
    ========================================================================== */
 
@@ -34,7 +34,7 @@
   let state = null;
   let currentView = 'dashboard';
   let batchStatusFilter = 'all';
-  let draftAttendance = {}; // { participantId: 'present' | 'late' | 'absent' }
+  let draftAttendance = {};
   let pendingConfirmCallback = null;
 
   /* ------------------------------------------------------------------------
@@ -273,6 +273,7 @@
      ------------------------------------------------------------------------ */
   function showToast(message, type = 'success') {
     const container = document.getElementById('toast-container');
+    if (!container) return;
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
     toast.textContent = message;
@@ -312,8 +313,44 @@
   }
 
   /* ------------------------------------------------------------------------
-     Navigation
+     Gemini-Style Slideable Sidebar & Navigation
      ------------------------------------------------------------------------ */
+  function setSidebarOpen(shouldOpen) {
+    const shell = document.getElementById('app-shell');
+    const sidebar = document.getElementById('sidebar');
+    const backdrop = document.getElementById('sidebar-backdrop');
+    if (!shell || !sidebar || !backdrop) return;
+
+    const isMobile = window.innerWidth <= 760;
+
+    if (isMobile) {
+      sidebar.classList.remove('expanded');
+      shell.classList.remove('sidebar-is-open');
+      sidebar.classList.toggle('open', shouldOpen);
+      backdrop.classList.toggle('open', shouldOpen);
+    } else {
+      backdrop.classList.remove('open');
+      sidebar.classList.remove('open');
+      sidebar.classList.toggle('expanded', shouldOpen);
+      shell.classList.toggle('sidebar-is-open', shouldOpen);
+    }
+  }
+
+  function openSidebar() {
+    setSidebarOpen(true);
+  }
+
+  function closeSidebar() {
+    setSidebarOpen(false);
+  }
+
+  function toggleSidebar() {
+    const sidebar = document.getElementById('sidebar');
+    if (!sidebar) return;
+    const isOpen = sidebar.classList.contains('expanded') || sidebar.classList.contains('open');
+    setSidebarOpen(!isOpen);
+  }
+
   function switchView(viewName) {
     currentView = viewName;
     document.querySelectorAll('.nav-item').forEach((btn) => {
@@ -323,13 +360,12 @@
       sec.classList.toggle('active', sec.id === `view-${viewName}`);
     });
     const meta = VIEW_META[viewName] || VIEW_META.dashboard;
-    document.getElementById('page-title').textContent = meta.title;
-    document.getElementById('page-subtitle').textContent = meta.subtitle;
+    const titleEl = document.getElementById('page-title');
+    const subEl = document.getElementById('page-subtitle');
+    if (titleEl) titleEl.textContent = meta.title;
+    if (subEl) subEl.textContent = meta.subtitle;
 
-    // Close mobile sidebar if open
-    document.getElementById('sidebar').classList.remove('open');
-    document.getElementById('sidebar-backdrop').classList.remove('open');
-
+    closeSidebar();
     renderAll();
   }
 
@@ -342,6 +378,70 @@
     renderParticipantsView();
     renderAttendanceView();
     renderSummariesTable();
+  }
+
+  function renderTopCharts(statuses) {
+    const pieEl = document.getElementById('dashboard-status-pie');
+    const barEl = document.getElementById('dashboard-enrollment-bar-graph');
+    if (!pieEl || !barEl) return;
+
+    const total = statuses.length;
+    const activeCount = statuses.filter((s) => s === 'active').length;
+    const upcomingCount = statuses.filter((s) => s === 'upcoming').length;
+    const completedCount = statuses.filter((s) => s === 'completed').length;
+
+    const activePct = total > 0 ? ((activeCount / total) * 100).toFixed(1) : 0;
+    const upcomingPct = total > 0 ? ((upcomingCount / total) * 100).toFixed(1) : 0;
+
+    pieEl.innerHTML = `
+      <div class="pie-layout">
+        <div class="pie-ring ${total === 0 ? 'is-empty' : ''}" style="--p-active:${activePct}%;--p-upcoming:${upcomingPct}%;">
+          <div class="pie-center">
+            <strong>${total}</strong>
+            <small>Batches</small>
+          </div>
+        </div>
+        <div class="pie-legend">
+          <div class="pie-legend-item">
+            <span class="pie-swatch-wrap"><i class="pie-swatch" style="background:#38b288;"></i><span>Active</span></span>
+            <strong>${activeCount}</strong>
+          </div>
+          <div class="pie-legend-item">
+            <span class="pie-swatch-wrap"><i class="pie-swatch" style="background:#65aee8;"></i><span>Upcoming</span></span>
+            <strong>${upcomingCount}</strong>
+          </div>
+          <div class="pie-legend-item">
+            <span class="pie-swatch-wrap"><i class="pie-swatch" style="background:#e59656;"></i><span>Completed</span></span>
+            <strong>${completedCount}</strong>
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (state.batches.length === 0) {
+      barEl.innerHTML = '<div class="widget-empty">Create a batch to view the enrollment bar graph.</div>';
+      return;
+    }
+
+    barEl.innerHTML = `<div class="bar-chart">${state.batches
+      .slice(0, 6)
+      .map((b) => {
+        const enrolled = getEnrolledParticipants(b.id).length;
+        const pct = b.capacity > 0 ? Math.min(100, Math.round((enrolled / b.capacity) * 100)) : 0;
+        return `
+          <div class="bar-col" title="${escapeHTML(b.courseName)}: ${enrolled}/${b.capacity} (${pct}%)">
+            <span class="bar-value">${pct}%</span>
+            <div class="bar-track"><div class="bar-fill" style="--bar-pct:${pct}%;"></div></div>
+            <span class="bar-label">${escapeHTML(b.id)}</span>
+          </div>
+        `;
+      })
+      .join('')}</div>`;
+  }
+
+  function setTextById(id, text) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(text);
   }
 
   function renderDashboard() {
@@ -359,14 +459,15 @@
     });
     const overallRate = totalMarks > 0 ? Math.round((totalAttended / totalMarks) * 100) : 0;
 
-    document.getElementById('kpi-total-batches').textContent = state.batches.length;
-    document.getElementById('kpi-active-batches').textContent = activeCount;
-    document.getElementById('kpi-upcoming-batches').textContent = upcomingCount;
-    document.getElementById('kpi-completed-batches').textContent = completedCount;
-    document.getElementById('kpi-total-participants').textContent = state.participants.length;
-    document.getElementById('kpi-avg-attendance').textContent = `${overallRate}%`;
+    setTextById('kpi-total-batches', state.batches.length);
+    setTextById('kpi-active-batches', activeCount);
+    setTextById('kpi-upcoming-batches', upcomingCount);
+    setTextById('kpi-completed-batches', completedCount);
+    setTextById('kpi-total-participants', state.participants.length);
+    setTextById('kpi-avg-attendance', `${overallRate}%`);
 
-    // Active & Upcoming list
+    renderTopCharts(statuses);
+
     const batchContainer = document.getElementById('dashboard-batches-list');
     const highlighted = state.batches
       .filter((b) => {
@@ -375,63 +476,196 @@
       })
       .sort((a, b) => a.startDate.localeCompare(b.startDate));
 
-    if (highlighted.length === 0) {
-      batchContainer.innerHTML = '<div class="empty-state">No active or upcoming batches scheduled.</div>';
-    } else {
-      batchContainer.innerHTML = `<div class="dash-list">${highlighted
-        .map((b) => {
-          const st = getBatchStatus(b);
-          const enrolled = getEnrolledParticipants(b.id).length;
-          return `
-            <div class="dash-item">
-              <div>
-                <div class="cell-primary">${escapeHTML(b.courseName)}</div>
-                <div class="cell-sub">${escapeHTML(b.id)} &middot; Trainer: ${escapeHTML(b.trainerName)} &middot; ${formatDate(b.startDate)}  ${formatDate(b.endDate)}</div>
+    if (batchContainer) {
+      if (highlighted.length === 0) {
+        batchContainer.innerHTML = '<div class="empty-state">No active or upcoming batches scheduled.</div>';
+      } else {
+        batchContainer.innerHTML = `<div class="dash-list">${highlighted
+          .map((b) => {
+            const st = getBatchStatus(b);
+            const enrolled = getEnrolledParticipants(b.id).length;
+            return `
+              <div class="dash-item">
+                <div>
+                  <div class="cell-primary">${escapeHTML(b.courseName)}</div>
+                  <div class="cell-sub">${escapeHTML(b.id)} &middot; Trainer: ${escapeHTML(b.trainerName)} &middot; ${formatDate(b.startDate)}  ${formatDate(b.endDate)}</div>
+                </div>
+                <div style="text-align:right">
+                  <span class="badge badge-${st}">${st}</span>
+                  <div class="cell-sub" style="margin-top:4px">${enrolled}/${b.capacity} seats</div>
+                </div>
               </div>
-              <div style="text-align:right">
-                <span class="badge badge-${st}">${st}</span>
-                <div class="cell-sub" style="margin-top:4px">${enrolled}/${b.capacity} seats</div>
-              </div>
-            </div>
-          `;
-        })
-        .join('')}</div>`;
+            `;
+          })
+          .join('')}</div>`;
+      }
     }
 
-    // Attendance Snapshot
     const attContainer = document.getElementById('dashboard-attendance-list');
-    if (state.batches.length === 0) {
-      attContainer.innerHTML = '<div class="empty-state">Create a training batch to track attendance.</div>';
-    } else {
-      attContainer.innerHTML = `<div class="dash-list">${state.batches
-        .map((b) => {
-          const stats = computeBatchAttendanceStats(b.id);
-          const rateCls = stats.totalMarks > 0 ? getRateClass(stats.rate) : '';
-          return `
-            <div class="dash-item">
-              <div style="flex:1">
-                <div class="cell-primary">${escapeHTML(b.courseName)}</div>
-                <div class="cell-sub">${escapeHTML(b.id)} &middot; ${stats.sessionCount} session(s) logged</div>
-              </div>
-              <div class="progress-wrap">
-                <div class="progress-label">
-                  <span>Attendance</span>
-                  <span>${stats.totalMarks > 0 ? `${stats.rate}%` : 'N/A'}</span>
+    if (attContainer) {
+      if (state.batches.length === 0) {
+        attContainer.innerHTML = '<div class="empty-state">Create a training batch to track attendance.</div>';
+      } else {
+        attContainer.innerHTML = `<div class="dash-list">${state.batches
+          .map((b) => {
+            const stats = computeBatchAttendanceStats(b.id);
+            const rateCls = stats.totalMarks > 0 ? getRateClass(stats.rate) : '';
+            return `
+              <div class="dash-item">
+                <div style="flex:1">
+                  <div class="cell-primary">${escapeHTML(b.courseName)}</div>
+                  <div class="cell-sub">${escapeHTML(b.id)} &middot; ${stats.sessionCount} session(s) logged</div>
                 </div>
-                <div class="progress-track">
-                  <div class="progress-fill ${rateCls}" style="width:${stats.rate}%"></div>
+                <div class="progress-wrap">
+                  <div class="progress-label">
+                    <span>Attendance</span>
+                    <span>${stats.totalMarks > 0 ? `${stats.rate}%` : 'N/A'}</span>
+                  </div>
+                  <div class="progress-track">
+                    <div class="progress-fill ${rateCls}" style="width:${stats.rate}%"></div>
+                  </div>
                 </div>
               </div>
-            </div>
-          `;
-        })
-        .join('')}</div>`;
+            `;
+          })
+          .join('')}</div>`;
+      }
     }
+
+    renderAnalyticsWidgets();
+  }
+
+  function renderAnalyticsWidgets() {
+    const calendar = document.getElementById('dashboard-calendar');
+    const trainers = document.getElementById('dashboard-trainers');
+    const enrollment = document.getElementById('dashboard-enrollment-chart');
+    const attendance = document.getElementById('dashboard-attendance-chart');
+    if (!calendar || !trainers || !enrollment || !attendance) return;
+
+    const today = new Date();
+    const day = today.getDay();
+    const mondayOffset = day === 0 ? -6 : 1 - day;
+    const monday = new Date(today);
+    monday.setDate(today.getDate() + mondayOffset);
+    const weekDays = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(monday);
+      d.setDate(monday.getDate() + i);
+      return d;
+    });
+    const weekStart = toISODate(weekDays[0]);
+    const weekEnd = toISODate(weekDays[6]);
+    const weekBatches = state.batches.filter((b) => b.startDate <= weekEnd && b.endDate >= weekStart);
+
+    calendar.innerHTML = `<div class="calendar-days">${weekDays
+      .map((d) => {
+        const iso = toISODate(d);
+        const running = weekBatches.filter((b) => b.startDate <= iso && b.endDate >= iso);
+        return `<div class="calendar-day ${iso === todayISO() ? 'is-today' : ''}">
+          <span class="calendar-day-name">${d.toLocaleDateString('en', { weekday: 'short' })}</span>
+          <strong>${d.getDate()}</strong>
+          <div class="calendar-dots">${running
+            .slice(0, 3)
+            .map((b, i) => `<i class="dot-color dot-${i % 3}" title="${escapeHTML(b.courseName)}"></i>`)
+            .join('')}</div>
+        </div>`;
+      })
+      .join('')}</div>
+      <div class="calendar-agenda">${
+        weekBatches.length
+          ? weekBatches
+              .slice(0, 4)
+              .map(
+                (b, i) => `<div class="agenda-row">
+                  <span class="agenda-mark mark-${i % 3}"></span>
+                  <div><b>${escapeHTML(b.courseName)}</b><small>${escapeHTML(b.id)} � ${formatDate(b.startDate)}  ${formatDate(b.endDate)}</small></div>
+                  <span class="badge badge-${getBatchStatus(b)}">${getBatchStatus(b)}</span>
+                </div>`
+              )
+              .join('')
+          : '<div class="widget-empty">No batches scheduled for this week.</div>'
+      }</div>`;
+
+    const trainerMap = new Map();
+    state.batches.forEach((b) => {
+      const name = b.trainerName || 'Unassigned';
+      if (!trainerMap.has(name)) trainerMap.set(name, []);
+      trainerMap.get(name).push(getBatchStatus(b));
+    });
+    const trainerRows = [...trainerMap.entries()].slice(0, 5);
+    trainers.innerHTML = trainerRows.length
+      ? trainerRows
+          .map(([name, statuses], i) => {
+            const active = statuses.includes('active');
+            const upcoming = statuses.includes('upcoming');
+            const label = active ? 'In session' : upcoming ? 'Upcoming' : 'Available';
+            const initials = name
+              .split(/\s+/)
+              .map((x) => x[0])
+              .join('')
+              .slice(0, 2)
+              .toUpperCase();
+            return `<div class="trainer-row">
+              <span class="trainer-avatar avatar-${i % 4}">${escapeHTML(initials)}</span>
+              <div class="trainer-info"><b>${escapeHTML(name)}</b><small>${statuses.length} assigned batch${statuses.length === 1 ? '' : 'es'}</small></div>
+              <span class="availability availability-${active ? 'busy' : upcoming ? 'soon' : 'free'}">${label}</span>
+            </div>`;
+          })
+          .join('')
+      : '<div class="widget-empty">No trainers assigned yet.</div>';
+
+    const enrollmentRows = state.batches.slice(0, 6).map((b, idx) => {
+      const enrolled = getEnrolledParticipants(b.id).length;
+      const pct = b.capacity > 0 ? Math.min(100, Math.round((enrolled / b.capacity) * 100)) : 0;
+      return `<div class="enrollment-row">
+        <div class="enrollment-meta"><b>${escapeHTML(b.id)}</b><span>${enrolled} / ${b.capacity}</span></div>
+        <div class="enrollment-track"><span class="enrollment-fill fill-${idx % 4}" style="width:${pct}%"></span></div>
+        <small>${escapeHTML(b.courseName)}</small>
+      </div>`;
+    });
+    enrollment.innerHTML = enrollmentRows.length
+      ? `<div class="enrollment-list">${enrollmentRows.join('')}</div><div class="chart-footnote"><span><i class="legend-dot legend-enrolled"></i> Enrolled</span><span><i class="legend-dot legend-capacity"></i> Remaining capacity</span></div>`
+      : '<div class="widget-empty">Create a batch to see enrollment insights.</div>';
+
+    let present = 0;
+    let late = 0;
+    let absent = 0;
+    state.attendance.forEach((session) => {
+      Object.values(session.records || {}).forEach((value) => {
+        if (value === 'present') present += 1;
+        else if (value === 'late') late += 1;
+        else if (value === 'absent') absent += 1;
+      });
+    });
+    const total = present + late + absent;
+    const attended = present + late;
+    const rate = total ? Math.round((attended / total) * 100) : 0;
+    const pPresent = total ? (present / total) * 100 : 0;
+    const pLate = total ? (late / total) * 100 : 0;
+    const pAbsent = total ? (absent / total) * 100 : 0;
+
+    attendance.innerHTML = total
+      ? `<div class="attendance-chart-layout">
+          <div class="donut-chart" style="--present:${pPresent}%;--late:${pLate}%;--absent:${pAbsent}%">
+            <div class="donut-hole"><strong>${rate}%</strong><small>attended</small></div>
+          </div>
+          <div class="attendance-legend">
+            <div><i class="legend-dot legend-present"></i><span>Present</span><b>${present}</b></div>
+            <div><i class="legend-dot legend-late"></i><span>Late</span><b>${late}</b></div>
+            <div><i class="legend-dot legend-absent"></i><span>Absent</span><b>${absent}</b></div>
+          </div>
+        </div>
+        <p class="chart-footnote">${total} attendance records across ${state.attendance.length} saved session${state.attendance.length === 1 ? '' : 's'}.</p>`
+      : `<div class="donut-empty">
+          <div class="donut-chart is-empty"><div class="donut-hole"><strong></strong><small>no data</small></div></div>
+          <p>Save attendance sessions to unlock this insight.</p>
+        </div>`;
   }
 
   function renderBatchesTable() {
     const tbody = document.getElementById('batches-table-body');
-    const query = (document.getElementById('batch-search').value || '').trim().toLowerCase();
+    const searchEl = document.getElementById('batch-search');
+    if (!tbody) return;
+    const query = (searchEl ? searchEl.value : '').trim().toLowerCase();
 
     const filtered = state.batches.filter((b) => {
       const status = getBatchStatus(b);
@@ -445,7 +679,7 @@
     });
 
     if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state">No training batches match the current filter.</div></td></tr>`;
+      tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state">No training batches match the current filter.</div></td></tr>';
       return;
     }
 
@@ -491,8 +725,11 @@
   }
 
   function renderParticipantsView() {
-    // Sync batch filter dropdown
     const filterSelect = document.getElementById('participant-batch-filter');
+    const tbody = document.getElementById('participants-table-body');
+    const searchEl = document.getElementById('participant-search');
+    if (!filterSelect || !tbody) return;
+
     const prevFilter = filterSelect.value || 'all';
     filterSelect.innerHTML =
       '<option value="all">All Batches</option>' +
@@ -501,8 +738,7 @@
         .join('');
     filterSelect.value = state.batches.some((b) => b.id === prevFilter) ? prevFilter : 'all';
 
-    const tbody = document.getElementById('participants-table-body');
-    const query = (document.getElementById('participant-search').value || '').trim().toLowerCase();
+    const query = (searchEl ? searchEl.value : '').trim().toLowerCase();
     const batchFilter = filterSelect.value;
 
     const filtered = state.participants.filter((p) => {
@@ -517,7 +753,7 @@
     });
 
     if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="5"><div class="empty-state">No participants found. Register a new participant to get started.</div></td></tr>`;
+      tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">No participants found. Register a new participant to get started.</div></td></tr>';
       return;
     }
 
@@ -562,12 +798,16 @@
   function renderAttendanceView() {
     const batchSelect = document.getElementById('att-batch-select');
     const dateInput = document.getElementById('att-date-input');
+    const metaEl = document.getElementById('att-batch-meta');
+    const rosterBody = document.getElementById('attendance-roster-body');
+    if (!batchSelect || !dateInput || !metaEl || !rosterBody) return;
+
     const prevBatchId = batchSelect.value;
 
     if (state.batches.length === 0) {
       batchSelect.innerHTML = '<option value="">No batches available</option>';
-      document.getElementById('att-batch-meta').textContent = 'Create a batch first';
-      document.getElementById('attendance-roster-body').innerHTML =
+      metaEl.textContent = 'Create a batch first';
+      rosterBody.innerHTML =
         '<tr><td colspan="4"><div class="empty-state">No training batches available.</div></td></tr>';
       renderAttendanceHistory();
       return;
@@ -591,6 +831,7 @@
     const sessionDate = document.getElementById('att-date-input').value;
     const metaEl = document.getElementById('att-batch-meta');
     const tbody = document.getElementById('attendance-roster-body');
+    if (!metaEl || !tbody) return;
     setFormError('attendance-error', '');
 
     const batch = state.batches.find((b) => b.id === batchId);
@@ -621,6 +862,7 @@
 
   function renderAttendanceRosterRows(enrolled) {
     const tbody = document.getElementById('attendance-roster-body');
+    if (!tbody) return;
     tbody.innerHTML = enrolled
       .map((p) => {
         const status = draftAttendance[p.id] || 'present';
@@ -644,9 +886,9 @@
 
   function renderAttendanceHistory() {
     const tbody = document.getElementById('attendance-history-body');
+    if (!tbody) return;
     if (state.attendance.length === 0) {
-      tbody.innerHTML =
-        '<tr><td colspan="7"><div class="empty-state">No attendance sessions recorded yet.</div></td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state">No attendance sessions recorded yet.</div></td></tr>';
       return;
     }
 
@@ -686,9 +928,9 @@
 
   function renderSummariesTable() {
     const tbody = document.getElementById('summaries-table-body');
+    if (!tbody) return;
     if (state.batches.length === 0) {
-      tbody.innerHTML =
-        '<tr><td colspan="8"><div class="empty-state">No batches available for attendance summary.</div></td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state">No batches available for attendance summary.</div></td></tr>';
       return;
     }
 
@@ -739,6 +981,7 @@
   function openBatchModal(editBatchId = null) {
     setFormError('batch-form-error', '');
     const form = document.getElementById('batch-form');
+    if (!form) return;
     form.reset();
 
     if (editBatchId) {
@@ -778,7 +1021,6 @@
     const endDate = document.getElementById('batch-end').value;
     const capacity = Number(document.getElementById('batch-capacity').value);
 
-    // Input Validation
     if (!courseName || courseName.length < 3) {
       return setFormError('batch-form-error', 'Please enter a valid course name (at least 3 characters).');
     }
@@ -856,11 +1098,12 @@
   function openParticipantModal(editParticipantId = null) {
     setFormError('participant-form-error', '');
     const form = document.getElementById('participant-form');
+    if (!form) return;
     form.reset();
 
     const batchSelect = document.getElementById('participant-batch');
     batchSelect.innerHTML =
-      '<option value=""> Do not assign yet </option>' +
+      '<option value="">Do not assign yet</option>' +
       state.batches
         .map((b) => {
           const enrolled = getEnrolledParticipants(b.id).length;
@@ -914,7 +1157,6 @@
       return setFormError('participant-form-error', 'Please enter the corporate client or department.');
     }
 
-    // Prevent duplicate participant emails across registry
     const emailConflict = state.participants.find(
       (p) => p.email.toLowerCase() === email && p.id !== editId
     );
@@ -937,7 +1179,6 @@
       renderAll();
       showToast(`Participant ${editId} updated.`);
     } else {
-      // Validate optional initial batch capacity before saving
       if (selectedBatchId) {
         const batch = state.batches.find((b) => b.id === selectedBatchId);
         if (batch && getEnrolledParticipants(batch.id).length >= batch.capacity) {
@@ -990,6 +1231,7 @@
     setFormError('alloc-form-error', '');
     const batchSelect = document.getElementById('alloc-batch-select');
     const participantSelect = document.getElementById('alloc-participant-select');
+    if (!batchSelect || !participantSelect) return;
 
     if (state.batches.length === 0) {
       showToast('Create a training batch before allocating participants.', 'error');
@@ -1019,6 +1261,7 @@
     const batch = state.batches.find((b) => b.id === batchId);
     const listEl = document.getElementById('alloc-current-list');
     const badgeEl = document.getElementById('alloc-capacity-badge');
+    if (!listEl || !badgeEl) return;
 
     if (!batch) {
       listEl.innerHTML = '<li class="muted-text">No batch selected.</li>';
@@ -1065,7 +1308,6 @@
     const participant = state.participants.find((p) => p.id === participantId);
     if (!batch || !participant) return;
 
-    // Duplicate participant prevention within a batch (ID & email check)
     const enrolled = getEnrolledParticipants(batchId);
     const duplicate = enrolled.some(
       (p) => p.id === participantId || p.email.toLowerCase() === participant.email.toLowerCase()
@@ -1077,7 +1319,6 @@
       );
     }
 
-    // Capacity validation
     if (enrolled.length >= batch.capacity) {
       return setFormError(
         'alloc-form-error',
@@ -1217,38 +1458,35 @@
      Event Wiring
      ------------------------------------------------------------------------ */
   function bindEvents() {
-    // Sidebar navigation
     document.querySelectorAll('.nav-item').forEach((btn) => {
       btn.addEventListener('click', () => switchView(btn.dataset.view));
     });
 
-    // Dashboard jump links
     document.querySelectorAll('[data-jump]').forEach((btn) => {
       btn.addEventListener('click', () => switchView(btn.dataset.jump));
     });
 
-    // Mobile sidebar drawer
-    const sidebar = document.getElementById('sidebar');
-    const backdrop = document.getElementById('sidebar-backdrop');
-    document.getElementById('open-sidebar-btn').addEventListener('click', () => {
-      sidebar.classList.add('open');
-      backdrop.classList.add('open');
+    document.getElementById('open-sidebar-btn')?.addEventListener('click', toggleSidebar);
+    document.getElementById('close-sidebar-btn')?.addEventListener('click', closeSidebar);
+    document.getElementById('sidebar-backdrop')?.addEventListener('click', closeSidebar);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeSidebar();
     });
-    const closeDrawer = () => {
-      sidebar.classList.remove('open');
-      backdrop.classList.remove('open');
-    };
-    document.getElementById('close-sidebar-btn').addEventListener('click', closeDrawer);
-    backdrop.addEventListener('click', closeDrawer);
+    window.addEventListener('resize', () => {
+      const sidebar = document.getElementById('sidebar');
+      const isOpen = sidebar && (sidebar.classList.contains('expanded') || sidebar.classList.contains('open'));
+      if (isOpen) setSidebarOpen(true);
+    });
 
-    // Quick & primary modal triggers
-    document.getElementById('quick-batch-btn').addEventListener('click', () => openBatchModal());
-    document.getElementById('open-batch-modal-btn').addEventListener('click', () => openBatchModal());
-    document.getElementById('quick-participant-btn').addEventListener('click', () => openParticipantModal());
-    document.getElementById('open-participant-modal-btn').addEventListener('click', () => openParticipantModal());
-    document.getElementById('open-allocation-modal-btn').addEventListener('click', () => openAllocationModal());
+    document.getElementById('quick-batch-btn')?.addEventListener('click', () => openBatchModal());
+    document.getElementById('widget-create-batch')?.addEventListener('click', () => openBatchModal());
+    document.getElementById('widget-add-participant')?.addEventListener('click', () => openParticipantModal());
+    document.getElementById('widget-record-attendance')?.addEventListener('click', () => switchView('attendance'));
+    document.getElementById('open-batch-modal-btn')?.addEventListener('click', () => openBatchModal());
+    document.getElementById('quick-participant-btn')?.addEventListener('click', () => openParticipantModal());
+    document.getElementById('open-participant-modal-btn')?.addEventListener('click', () => openParticipantModal());
+    document.getElementById('open-allocation-modal-btn')?.addEventListener('click', () => openAllocationModal());
 
-    // Close modals via buttons or backdrop
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {
       btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
     });
@@ -1260,29 +1498,26 @@
       });
     });
 
-    // Confirmation modal
     const closeConfirm = () => {
       pendingConfirmCallback = null;
       closeModal('confirm-modal');
     };
-    document.getElementById('confirm-cancel-btn').addEventListener('click', closeConfirm);
-    document.getElementById('confirm-close-btn').addEventListener('click', closeConfirm);
-    document.getElementById('confirm-ok-btn').addEventListener('click', () => {
+    document.getElementById('confirm-cancel-btn')?.addEventListener('click', closeConfirm);
+    document.getElementById('confirm-close-btn')?.addEventListener('click', closeConfirm);
+    document.getElementById('confirm-ok-btn')?.addEventListener('click', () => {
       const cb = pendingConfirmCallback;
       closeConfirm();
       if (typeof cb === 'function') cb();
     });
 
-    // Forms
-    document.getElementById('batch-form').addEventListener('submit', handleBatchSubmit);
-    document.getElementById('participant-form').addEventListener('submit', handleParticipantSubmit);
-    document.getElementById('allocation-form').addEventListener('submit', handleAllocationSubmit);
-    document.getElementById('alloc-batch-select').addEventListener('change', () => {
+    document.getElementById('batch-form')?.addEventListener('submit', handleBatchSubmit);
+    document.getElementById('participant-form')?.addEventListener('submit', handleParticipantSubmit);
+    document.getElementById('allocation-form')?.addEventListener('submit', handleAllocationSubmit);
+    document.getElementById('alloc-batch-select')?.addEventListener('change', () => {
       setFormError('alloc-form-error', '');
       renderAllocationModalList();
     });
 
-    // Batch filters & search
     document.querySelectorAll('[data-batch-filter]').forEach((pill) => {
       pill.addEventListener('click', () => {
         batchStatusFilter = pill.dataset.batchFilter;
@@ -1291,16 +1526,14 @@
         renderBatchesTable();
       });
     });
-    document.getElementById('batch-search').addEventListener('input', renderBatchesTable);
+    document.getElementById('batch-search')?.addEventListener('input', renderBatchesTable);
 
-    // Participant search & filter
-    document.getElementById('participant-search').addEventListener('input', renderParticipantsView);
-    document.getElementById('participant-batch-filter').addEventListener('change', renderParticipantsView);
+    document.getElementById('participant-search')?.addEventListener('input', renderParticipantsView);
+    document.getElementById('participant-batch-filter')?.addEventListener('change', renderParticipantsView);
 
-    // Attendance controls
-    document.getElementById('att-batch-select').addEventListener('change', loadAttendanceRoster);
-    document.getElementById('att-date-input').addEventListener('change', loadAttendanceRoster);
-    document.getElementById('mark-all-present-btn').addEventListener('click', () => {
+    document.getElementById('att-batch-select')?.addEventListener('change', loadAttendanceRoster);
+    document.getElementById('att-date-input')?.addEventListener('change', loadAttendanceRoster);
+    document.getElementById('mark-all-present-btn')?.addEventListener('click', () => {
       const batchId = document.getElementById('att-batch-select').value;
       const enrolled = getEnrolledParticipants(batchId);
       enrolled.forEach((p) => {
@@ -1308,13 +1541,13 @@
       });
       renderAttendanceRosterRows(enrolled);
     });
-    document.getElementById('save-attendance-btn').addEventListener('click', saveCurrentAttendance);
+    document.getElementById('save-attendance-btn')?.addEventListener('click', saveCurrentAttendance);
 
-    // Attendance status pill clicks (delegated)
-    document.getElementById('attendance-roster-body').addEventListener('click', (e) => {
+    document.getElementById('attendance-roster-body')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-att-status]');
       if (!btn) return;
       const group = btn.closest('[data-participant-id]');
+      if (!group) return;
       const participantId = group.dataset.participantId;
       const status = btn.dataset.attStatus;
       draftAttendance[participantId] = status;
@@ -1322,7 +1555,6 @@
       renderAttendanceRosterRows(getEnrolledParticipants(batchId));
     });
 
-    // Delegated table & modal actions
     document.body.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
@@ -1362,8 +1594,7 @@
       }
     });
 
-    // Reset demo data
-    document.getElementById('reset-demo-btn').addEventListener('click', () => {
+    document.getElementById('reset-demo-btn')?.addEventListener('click', () => {
       openConfirm(
         'Reset Demo Data',
         'Replace all current browser-stored records with the default ITTechGenie sample dataset?',
@@ -1385,4 +1616,4 @@
     bindEvents();
     renderAll();
   });
-})();
+})(); 
