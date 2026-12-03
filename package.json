@@ -1,8 +1,0 @@
-{
-  "name": "ittechgenie-training-batch-management-system",
-  "version": "1.0.0",
-  "description": "ITTechGenie Training Batch Management System",
-  "scripts": {
-    "test": "node --test tests/*.test.js"
-  }
-}
